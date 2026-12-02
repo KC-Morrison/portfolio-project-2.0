@@ -807,6 +807,24 @@
             transition: opacity 0.4s;
         }
         .pet-rock-mood::before { content: 'STATUS: '; color: var(--muted2); }
+
+        /* ── DESKTOP: centred column so wide screens don't stretch the app.
+           Phones are under 768px, so the mobile layout is untouched. ── */
+        @media (min-width: 768px) {
+            html { background-image: repeating-linear-gradient(0deg, var(--grain) 0 1px, transparent 1px 3px); }
+            body { max-width: 680px; margin: 0 auto; background: transparent; padding-bottom: 96px; }
+            .app-header { padding: 72px 12px 22px; }
+            .app-title { font-size: 3.2rem; }
+        }
+
+        /* ── HOVER: feedback for mouse users only (phones have no hover) ── */
+        @media (hover: hover) {
+            .card-header:hover .card-name { color: var(--accent-text); }
+            .card-header:hover .card-chevron { border-color: var(--accent); }
+            .theme-toggle:hover, .btn-data:hover, .btn-icon:hover,
+            .btn-add-set:hover, .btn-cancel:hover { border-color: var(--accent); color: var(--accent-text); }
+            .btn-log:hover { opacity: 0.92; }
+        }
     </style>
 </head>
 <body>
