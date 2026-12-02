@@ -256,7 +256,7 @@
             overflow: hidden;
             transition: max-height 0.38s cubic-bezier(0.4,0,0.2,1);
         }
-        .card-body.open { max-height: 1200px; }
+        .card-body.open { max-height: none; }
 
         .card-inner {
             padding: 14px 14px 18px;
@@ -554,6 +554,26 @@
         }
         .btn-cancel.show { display: block; }
 
+        /* Show all / show fewer sessions in a card's history */
+        .btn-more {
+            width: 100%;
+            min-height: 40px;
+            margin-top: 3px;
+            padding: 10px;
+            background: transparent;
+            color: var(--muted);
+            border: 1px solid var(--border2);
+            border-radius: var(--radius);
+            font-family: var(--font-mono);
+            font-size: 0.66rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .btn-more:active { color: var(--accent-text); border-color: var(--accent); }
+
         /* ── HISTORY ── */
         .history-section { margin-top: 18px; }
         .history-header {
@@ -822,7 +842,7 @@
             .card-header:hover .card-name { color: var(--accent-text); }
             .card-header:hover .card-chevron { border-color: var(--accent); }
             .theme-toggle:hover, .btn-data:hover, .btn-icon:hover,
-            .btn-add-set:hover, .btn-cancel:hover { border-color: var(--accent); color: var(--accent-text); }
+            .btn-add-set:hover, .btn-cancel:hover, .btn-more:hover { border-color: var(--accent); color: var(--accent-text); }
             .btn-log:hover { opacity: 0.92; }
         }
     </style>
@@ -888,24 +908,68 @@
         ];
 
         let workouts = JSON.parse(localStorage.getItem('gymWorkouts')) || [];
-        let editIndex = null;
         let openCards = {};
-        let formSets = {};
+        let formSets = {};        // unsaved sets for a new session, per exercise
+        let formNotes = {};       // unsaved note for a new session, per exercise
+        let showAllHistory = {};  // which cards show their full history
+        const HISTORY_PREVIEW = 5;
 
-        function migrate() {
-            let migrated = false;
-            workouts = workouts.map(w => {
-                if (w.sets) return w;
-                migrated = true;
-                return {
-                    id: w.id,
-                    name: w.name,
-                    date: w.date,
-                    note: w.note || '',
-                    sets: [{ weight: w.weight, reps: w.reps }]
-                };
+        // Editing works on a draft copy. The saved session only changes when Update is pressed.
+        let editUid = null;
+        let editDraft = null;     // { sets: [...], note: '' }
+
+        // Every session gets a permanent id, so edit and delete never lose track of it.
+        let uidCounter = 0;
+        function newUid() {
+            return Date.now().toString(36) + (uidCounter++).toString(36) + Math.random().toString(36).slice(2, 7);
+        }
+        function findSession(uid) {
+            return workouts.find(w => w.uid === uid) || null;
+        }
+
+        // Bring one session into the current shape, or return null if it is not a session.
+        // Handles the older one-set-per-session format and adds a permanent id.
+        function normaliseEntry(w) {
+            if (!w || typeof w !== 'object' || typeof w.id !== 'string' || !w.id) return null;
+            if (!w.date || isNaN(new Date(w.date).getTime())) return null;
+            let sets = w.sets;
+            if (!Array.isArray(sets)) {
+                if (w.weight === undefined || w.reps === undefined) return null;
+                sets = [{ weight: w.weight, reps: w.reps }];
+            }
+            sets = sets
+                .filter(s => s && typeof s === 'object')
+                .map(s => ({ weight: String(s.weight ?? '').trim(), reps: String(s.reps ?? '').trim() }))
+                .filter(s => s.weight && s.reps);
+            if (sets.length === 0) return null;
+            const planEx = plan.find(p => p.id === w.id);
+            return {
+                uid: typeof w.uid === 'string' && w.uid ? w.uid : newUid(),
+                id: w.id,
+                name: typeof w.name === 'string' && w.name ? w.name : (planEx ? planEx.name : w.id),
+                date: w.date,
+                note: typeof w.note === 'string' ? w.note : '',
+                sets
+            };
+        }
+        function normaliseAll(list) {
+            const seen = new Set();
+            return list.map(w => {
+                const n = normaliseEntry(w);
+                if (n) {
+                    if (seen.has(n.uid)) n.uid = newUid();
+                    seen.add(n.uid);
+                }
+                return n;
             });
-            if (migrated) localStorage.setItem('gymWorkouts', JSON.stringify(workouts));
+        }
+
+        // On load: upgrade saved sessions. Anything unrecognised is left exactly as it was.
+        function migrate() {
+            const before = JSON.stringify(workouts);
+            const normalised = normaliseAll(workouts);
+            workouts = workouts.map((w, i) => normalised[i] || w);
+            if (JSON.stringify(workouts) !== before) localStorage.setItem('gymWorkouts', JSON.stringify(workouts));
         }
         migrate();
 
@@ -987,6 +1051,8 @@
 
         function toggleCard(id) {
             openCards[id] = !openCards[id];
+            const editing = editUid ? findSession(editUid) : null;
+            if (!openCards[id] && editing && editing.id === id) { editUid = null; editDraft = null; }
             render();
         }
 
@@ -1002,12 +1068,10 @@
 
             plan.forEach((ex, idx) => {
                 const isOpen = !!openCards[ex.id];
-                const history = workouts
-                    .map((w, i) => ({ ...w, origIdx: i }))
-                    .filter(w => w.id === ex.id)
-                    .reverse();
+                const history = workouts.filter(w => w.id === ex.id).reverse();
                 const last = history[0] || null;
-                const isEditing = editIndex !== null && workouts[editIndex]?.id === ex.id;
+                const editing = editUid ? findSession(editUid) : null;
+                const isEditing = !!(editing && editDraft && editing.id === ex.id);
 
                 const daysSince = last
                     ? Math.floor((Date.now() - new Date(last.date).getTime()) / 86400000)
@@ -1045,12 +1109,8 @@
                         </div>
                     </div>` : '';
 
-                const sets = isEditing
-                    ? workouts[editIndex].sets.map(s => ({...s}))
-                    : getFormSets(ex.id);
-                const nVal = isEditing
-                    ? (workouts[editIndex].note || '')
-                    : '';
+                const sets = isEditing ? editDraft.sets : getFormSets(ex.id);
+                const nVal = isEditing ? editDraft.note : (formNotes[ex.id] || '');
                 const btnLabel = isEditing ? 'Update session' : 'Save session ✦';
 
                 const setsHTML = sets.map((s, i) => `
@@ -1070,7 +1130,9 @@
                 if (history.length === 0) {
                     histHTML = '<div class="no-history">Nothing here yet. Go first!</div>';
                 } else {
-                    histHTML = history.map(item => {
+                    const showAll = !!showAllHistory[ex.id];
+                    const shown = showAll ? history : history.slice(0, HISTORY_PREVIEW);
+                    histHTML = shown.map(item => {
                         const noteStr = item.note ? `<div class="h-note">${item.note}</div>` : '';
                         const setsStr = item.sets.map(s =>
                             `<span class="h-set">${formatSet(s)}</span>`
@@ -1082,11 +1144,14 @@
                                 ${noteStr}
                             </div>
                             <div class="h-actions">
-                                <button class="btn-icon" onclick="startEdit(${item.origIdx},'${ex.id}')" aria-label="Edit this session">EDIT</button>
-                                <button class="btn-icon" onclick="deleteEntry(${item.origIdx})" aria-label="Delete this session">DEL</button>
+                                <button class="btn-icon" onclick="startEdit('${item.uid}')" aria-label="Edit this session">EDIT</button>
+                                <button class="btn-icon" onclick="deleteEntry('${item.uid}')" aria-label="Delete this session">DEL</button>
                             </div>
                         </div>`;
                     }).join('');
+                    if (history.length > HISTORY_PREVIEW) {
+                        histHTML += `<button class="btn-more" onclick="toggleHistory('${ex.id}')">${showAll ? 'Show fewer' : `Show all ${history.length} sessions`}</button>`;
+                    }
                 }
 
                 const card = document.createElement('div');
@@ -1119,7 +1184,7 @@
                                 <button class="btn-add-set" onclick="addSet('${ex.id}', ${isEditing})">+ Add another set</button>
                                 <div class="field" style="margin-top: 6px;">
                                     <label>Notes</label>
-                                    <textarea id="n_${ex.id}" placeholder="How did it feel?" onclick="event.stopPropagation()">${nVal}</textarea>
+                                    <textarea id="n_${ex.id}" placeholder="How did it feel?" oninput="updateNote('${ex.id}', this.value, ${isEditing})" onclick="event.stopPropagation()">${nVal}</textarea>
                                 </div>
                                 <button class="btn-log" onclick="saveWorkout('${ex.id}','${ex.name}')">${btnLabel}</button>
                                 <button class="btn-cancel ${isEditing ? 'show' : ''}" onclick="cancelEdit('${ex.id}')">Cancel</button>
@@ -1140,16 +1205,28 @@
         }
 
         function updateSet(exId, setIdx, field, value, isEditing) {
-            if (isEditing && editIndex !== null) {
-                workouts[editIndex].sets[setIdx][field] = value;
+            if (isEditing && editDraft) {
+                editDraft.sets[setIdx][field] = value;
             } else {
                 getFormSets(exId)[setIdx][field] = value;
             }
         }
 
+        // Remember the note as it is typed, so redrawing the screen never wipes it.
+        function updateNote(exId, value, isEditing) {
+            if (isEditing && editDraft) editDraft.note = value;
+            else formNotes[exId] = value;
+        }
+
+        function toggleHistory(exId) {
+            showAllHistory[exId] = !showAllHistory[exId];
+            openCards[exId] = true;
+            render();
+        }
+
         function addSet(exId, isEditing) {
-            const sets = isEditing && editIndex !== null
-                ? workouts[editIndex].sets
+            const sets = isEditing && editDraft
+                ? editDraft.sets
                 : getFormSets(exId);
             sets.push({ weight: '', reps: '' });
             openCards[exId] = true;
@@ -1163,8 +1240,8 @@
         }
 
         function removeSet(exId, setIdx, isEditing) {
-            const sets = isEditing && editIndex !== null
-                ? workouts[editIndex].sets
+            const sets = isEditing && editDraft
+                ? editDraft.sets
                 : getFormSets(exId);
             if (sets.length <= 1) return;
             sets.splice(setIdx, 1);
@@ -1173,11 +1250,11 @@
         }
 
         function saveWorkout(id, name) {
-            const note = document.getElementById(`n_${id}`).value.trim();
-            const isEditing = editIndex !== null && workouts[editIndex]?.id === id;
-            const sets = isEditing
-                ? workouts[editIndex].sets
-                : getFormSets(id);
+            const editing = editUid ? findSession(editUid) : null;
+            const isEditing = !!(editing && editDraft && editing.id === id);
+            const sets = isEditing ? editDraft.sets : getFormSets(id);
+            const noteBox = document.getElementById(`n_${id}`);
+            const note = (noteBox ? noteBox.value : (isEditing ? editDraft.note : (formNotes[id] || ''))).trim();
 
             const validSets = sets
                 .map(s => ({ weight: (s.weight || '').toString().trim(), reps: (s.reps || '').toString().trim() }))
@@ -1189,18 +1266,20 @@
             }
 
             if (isEditing) {
-                workouts[editIndex].sets = validSets;
-                workouts[editIndex].note = note;
-                editIndex = null;
-                editSnapshot = null;
+                editing.sets = validSets;
+                editing.note = note;
+                editUid = null;
+                editDraft = null;
             } else {
                 workouts.push({
+                    uid: newUid(),
                     id, name,
                     date: new Date().toISOString(),
                     note,
                     sets: validSets
                 });
                 formSets[id] = [{ weight: '', reps: '' }];
+                formNotes[id] = '';
             }
             localStorage.setItem('gymWorkouts', JSON.stringify(workouts));
             openCards[id] = true;
@@ -1208,31 +1287,33 @@
             updatePetRock();
         }
 
-        function deleteEntry(index) {
-            if (confirm('Delete this entry?')) {
-                workouts.splice(index, 1);
-                if (editIndex === index) editIndex = null;
+        function deleteEntry(uid) {
+            if (!findSession(uid)) return;
+            const editingThis = uid === editUid;
+            const msg = editingThis
+                ? 'Delete this session? You are editing it, so your unsaved changes will go too.'
+                : 'Delete this entry?';
+            if (confirm(msg)) {
+                workouts = workouts.filter(w => w.uid !== uid);
+                if (editingThis) { editUid = null; editDraft = null; }
                 localStorage.setItem('gymWorkouts', JSON.stringify(workouts));
                 render();
                 updatePetRock();
             }
         }
 
-        let editSnapshot = null;
-
-        function startEdit(index, id) {
-            editIndex = index;
-            editSnapshot = JSON.stringify(workouts[index]);
-            openCards[id] = true;
+        function startEdit(uid) {
+            const entry = findSession(uid);
+            if (!entry) return;
+            editUid = uid;
+            editDraft = { sets: entry.sets.map(s => ({ ...s })), note: entry.note || '' };
+            openCards[entry.id] = true;
             render();
         }
 
         function cancelEdit(id) {
-            if (editSnapshot && editIndex !== null) {
-                workouts[editIndex] = JSON.parse(editSnapshot);
-            }
-            editIndex = null;
-            editSnapshot = null;
+            editUid = null;
+            editDraft = null;
             openCards[id] = true;
             render();
         }
@@ -1240,7 +1321,7 @@
         function clearData() {
             if (confirm('Delete all history? This cannot be undone without a backup.')) {
                 localStorage.removeItem('gymWorkouts');
-                workouts = []; editIndex = null; openCards = {};
+                workouts = []; editUid = null; editDraft = null; openCards = {}; showAllHistory = {};
                 render();
                 updatePetRock();
             }
@@ -1259,18 +1340,33 @@
             if (!file) return;
             const reader = new FileReader();
             reader.onload = e => {
-                try {
-                    const data = JSON.parse(e.target.result);
-                    if (!Array.isArray(data)) throw new Error('Invalid format');
-                    if (confirm('Replace current history with backup data?')) {
-                        workouts = data;
-                        localStorage.setItem('gymWorkouts', JSON.stringify(workouts));
-                        openCards = {}; editIndex = null;
-                        render();
-                        updatePetRock();
-                        alert('Data restored successfully.');
-                    }
-                } catch(err) { alert('Could not read backup: ' + err.message); }
+                const notBackup = "This doesn't look like a My Gym Coach backup. Nothing was changed.";
+                let data = null;
+                try { data = JSON.parse(e.target.result); } catch (err) { data = null; }
+                if (!Array.isArray(data)) { alert(notBackup); return; }
+                if (data.length === 0) { alert('This backup has no sessions in it. Nothing was changed.'); return; }
+
+                // Check and upgrade every session first. One bad entry means the file is rejected.
+                const restored = normaliseAll(data);
+                if (restored.some(w => !w)) { alert(notBackup); return; }
+
+                const times = restored.map(w => new Date(w.date).getTime());
+                const from = fmtDate(new Date(Math.min(...times)).toISOString());
+                const to = fmtDate(new Date(Math.max(...times)).toISOString());
+                const plural = k => k === 1 ? '' : 's';
+                const n = restored.length, cur = workouts.length;
+                const range = from === to ? `from ${from}` : `from ${from} to ${to}`;
+                const question = cur
+                    ? `Replace your current ${cur} session${plural(cur)} with it?`
+                    : 'Restore it?';
+                if (confirm(`This backup has ${n} session${plural(n)} ${range}.\n\n${question}`)) {
+                    workouts = restored;
+                    localStorage.setItem('gymWorkouts', JSON.stringify(workouts));
+                    openCards = {}; editUid = null; editDraft = null; showAllHistory = {};
+                    render();
+                    updatePetRock();
+                    alert(`Restored ${n} session${plural(n)}.`);
+                }
             };
             reader.readAsText(file);
             el.value = '';

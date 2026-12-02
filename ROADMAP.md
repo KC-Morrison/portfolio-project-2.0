@@ -74,6 +74,31 @@ Everything here needs input from Katie. Slot content in without changing structu
 3. **RSS / syndication.** If writing stays self-hosted, add an RSS feed so LinkedIn/Substack pieces can cross-link.
 4. **Case-study pages.** If projects deepen, promote cards 01 and 02 to their own case-study pages linked from the cards.
 
+## Gym coach (`gym-coach/`)
+
+A separate phone-first workout tracker with its own design system (see working notes). Data lives only in the visitor's browser (`localStorage` key `gymWorkouts`, theme under `gymTheme`). Stays a single HTML file with no database.
+
+**Data model:** each session is `{ uid, id, name, date, note, sets: [{ weight, reps }] }`. `uid` is a permanent id added on load to any session without one, so edit and delete track sessions by id, never by list position. Backups are a plain JSON array of sessions.
+
+**Done 2 Dec 2026 (fixes from first-visitor test):**
+1. History no longer clipped. Open cards have no height cap; each card shows the 5 most recent sessions with a "Show all N sessions" button.
+2. Edits work on a draft copy (`editDraft`). The saved session only changes on Update. Cancel, closing the card or editing another session discards the draft.
+3. Notes are remembered as you type (`formNotes`), so adding a set or opening another card no longer wipes them.
+4. Edit and delete use `uid`. Deleting other sessions mid-edit no longer loses the edit; deleting the session being edited warns first.
+5. Restore checks the file before replacing anything: old one-set backups are converted, non-backup files are rejected with "Nothing was changed", and the confirm shows the session count and date range.
+
+**Known issues still open (from the same test):**
+- "Today" means the last 24 hours, not the calendar day (orange square and Pebble).
+- A set with weight but no reps is dropped without warning.
+- Notes and weights are inserted as HTML, so `<` or `"` can break the display.
+- Exercise headers are not keyboard focusable; Tab lands in fields inside closed cards.
+- Pebble reads the last entry in the list rather than the newest date.
+- Backup file name uses the UTC date (wrong before 11am in Sydney).
+- Every tap replays the fade-in animation on all 18 cards.
+- Confusing: plank needs reps despite "enter seconds as weight"; streak squares unexplained; no "kg" shown; first theme tap does nothing on a dark-mode phone; pinch zoom disabled; weight field opens the letter keyboard.
+
+**Feature wishlist (Katie's picks):** rest timer, add/hide/reorder exercises, progress chart, today summary, export to spreadsheet (CSV). Katie only uses kg, so no kg/lb setting.
+
 ---
 
 ## Working notes for the implementing model
